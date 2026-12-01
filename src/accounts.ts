@@ -94,6 +94,13 @@ function upsertOAuth(
     expiresAt: tokens.expiresAt,
   }
   const idx = findUpsertTarget(doc.accounts, account)
+  // `--name` of an account already there signs that account in again, and nothing else: a browser signed in to
+  // another account would add a second row of that name, or refresh an account that was not asked for.
+  const held = name === undefined ? -1 : doc.accounts.findIndex((a) => a.name === name)
+  if (held >= 0 && held !== idx) {
+    const who = idx >= 0 ? `"${doc.accounts[idx].name}"` : (profile?.email ?? "another account")
+    throw new Error(`the browser signed in to ${who}, not "${name}"; nothing was changed. Sign in to that account in the browser and run it again, or pick a new --name`)
+  }
   if (idx >= 0) {
     const prev = doc.accounts[idx]
     doc.accounts[idx] = { ...prev, ...account, name: prev.name }

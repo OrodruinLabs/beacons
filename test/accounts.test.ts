@@ -48,6 +48,21 @@ test("login: an explicit name wins; an existing row keeps its own name", async (
   assert.equal(fresh.account.name, "mine")
 })
 
+test("login: --name of an account already there takes only a sign-in to that account", async () => {
+  const before = { accounts: [row("software", { accountUuid: "u1", orgUuid: "o1" }), row("personal", { accountUuid: "u3", orgUuid: "o3" })] }
+  const file = scratchFile(before)
+  const as = (uuid: string, email: string) => ({ loginOAuth: fakeLogin(9), fetchProfile: fakeProfile({ email, accountUuid: uuid, orgUuid: `o${uuid.slice(1)}` }) })
+  // A browser signed in to an account beacons does not have: no second "software".
+  await assert.rejects(login(file, { name: "software" }, noLog, as("u2", "x@y.com")), /signed in to x@y\.com, not "software"; nothing was changed/)
+  // A browser signed in to another account beacons has: that one is not touched either.
+  await assert.rejects(login(file, { name: "software" }, noLog, as("u3", "p@y.com")), /signed in to "personal", not "software"; nothing was changed/)
+  assert.deepEqual(readPool(file), before)
+  // The account itself: signed in again.
+  const r = await login(file, { name: "software" }, noLog, as("u1", "s@y.com"))
+  assert.equal(r.existed, true)
+  assert.deepEqual(readPool(file).accounts.map((a) => [a.name, a.refreshToken]), [["software", "new-rt-9"], ["personal", "rt-personal"]])
+})
+
 test("login: two orgs of one person get (org) suffixes", async () => {
   const file = scratchFile()
   const p = (o: string, n: string) => fakeProfile({ email: "a@b.com", accountUuid: "u1", orgUuid: o, orgName: n })

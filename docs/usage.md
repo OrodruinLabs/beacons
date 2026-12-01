@@ -15,7 +15,7 @@
 
 Only in a terminal:
 
-- `beacons login [--name <name>]` signs in one more account. By default it is named by its email.
+- `beacons login [--name <name>]` signs in one more account. By default it is named by its email. With the name of an account beacons already has, it signs that account in again, and refuses a browser signed in to any other.
 - `beacons logout <account>` removes one account.
 - `beacons order <account> <account>...` sets the order, first choice first.
 - `beacons on [profile...]` routes the profiles `off` took out again.
