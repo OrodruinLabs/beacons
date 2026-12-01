@@ -11,3 +11,4 @@ It exits 1 when the gateway does not answer, and still prints its report. Show t
 
 - The gateway does not answer: the next session start restarts it. In the meantime, `! beacons off` in this session or `beacons off` in a terminal takes every profile off beacons. Neither needs a model.
 - No account is signed in, or no profile is routed: run `/beacons:setup`.
+- An account needs a fresh sign-in: run the `beacons login --name ...` command its row gives, in a terminal (it opens a browser).

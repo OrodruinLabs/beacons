@@ -37,6 +37,15 @@ test("line: pool, served by another account", () => {
   assert.equal(statusLine({ daemon: "up", routed: true, mode: "pool", first: "a", account: "b" }), "◑ beacons b")
 })
 
+test("line: accounts that need a fresh sign-in follow any routed state, never a direct one", () => {
+  const signIn = ["software"]
+  const chain = { on: true, state: "down", fallback: "wait" } as const
+  assert.equal(statusLine({ daemon: "up", routed: true, mode: "pool", first: "a", account: "a", chain, signIn }), "◕ beacons proxy down · needs sign-in: software")
+  assert.equal(statusLine({ daemon: "up", routed: true, mode: "pin", first: "software", account: null, signIn }), "◔ beacons software · needs sign-in: software")
+  assert.equal(statusLine({ daemon: "up", routed: false, signIn }), "◔ beacons direct")
+  assert.equal(statusLine({ daemon: "up", routed: true, mode: "pool", first: "a", signIn: [] }), "◔ beacons a")
+})
+
 test("sessions: record, get, list, prune", () => {
   const m = new SessionMap()
   m.record("s1", { account: "a", mode: "pool", first: "a" }, 1000)

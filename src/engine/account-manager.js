@@ -13,6 +13,14 @@ export { isFableModel, parseRequestModel, parseAdvisorModel } from './model.js';
 // recovers on the next request rather than staying stuck.
 const FORCED_REFRESH_FLOOR_MS = 10_000;
 
+// beacons: the remedy for a dead sign-in is beacons' own login, for the row by
+// name (upstream says `teamclaude login`). The name shell-quoted as
+// ../routes.ts's shellWord does, so the command can be pasted as it is.
+const loginRemedy = (name) => {
+  const n = safeLine(name, 256);
+  return `run: beacons login --name ${/^[A-Za-z0-9_./+-]+$/.test(n) ? n : `'${n.replace(/'/g, `'\\''`)}'`}`;
+};
+
 // ak-gateway: how much sooner a same-priority account's weekly window must
 // reset before selection leaves a healthy current account for it (see
 // _soonerResetPeer). Near-ties stay put, so a session's prompt cache is not
@@ -1304,7 +1312,7 @@ export class AccountManager {
     if (account._deadRefreshToken && account._deadRefreshToken === account.refreshToken) {
       if (account.status !== 'error') {
         account.status = 'error';
-        console.error(`[TeamClaude] Account "${account.name}" still holds a rejected refresh token — run: teamclaude login`);
+        console.error(`[TeamClaude] Account "${account.name}" still holds a rejected refresh token — ${loginRemedy(account.name)}`);
       }
       return;
     }
@@ -1372,7 +1380,7 @@ export class AccountManager {
             return;
           }
           account.status = 'error';
-          console.error(`[TeamClaude] Account "${account.name}" needs re-login (refresh token rejected) — run: teamclaude login`);
+          console.error(`[TeamClaude] Account "${account.name}" needs re-login (refresh token rejected) — ${loginRemedy(account.name)}`);
         }
       } finally {
         account._refreshPromise = null;
@@ -1402,7 +1410,7 @@ export class AccountManager {
     const account = this.accounts[accountIndex];
     if (!account || account.status === 'error') return;
     account.status = 'error';
-    const remedy = account.type === 'oauth' ? 'run: teamclaude login' : 'check the key in the config';
+    const remedy = account.type === 'oauth' ? loginRemedy(account.name) : 'check the key in the config';
     console.error(`[TeamClaude] Account "${safeLine(account.name, 64)}" taken out of rotation: ${why} — ${remedy}`);
   }
 

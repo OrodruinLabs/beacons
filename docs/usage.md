@@ -28,6 +28,7 @@ beacons updates only when you update the plugin. At the next session start, it m
 ## When something goes wrong
 
 - **The service has stopped.** The next session start restarts it.
+- **An account needs a fresh sign-in.** Anthropic rejected its stored sign-in, so beacons stops using it. `beacons status`, the status line and the next session start name it. In a terminal, run `beacons login --name <account>` and sign in to that account in the browser.
 - **A new build keeps crashing.** Three starts within a minute switch back to the previous build.
 - **Nothing else works.** Run `beacons off` in a terminal, or `! beacons off` inside a session; it needs no model. It takes the route out of every profile and leaves the service running.
 - **Direct for one session.** Start it with a one-off `claude --settings` override of `ANTHROPIC_BASE_URL`.

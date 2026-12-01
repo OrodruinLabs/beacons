@@ -14,6 +14,7 @@ Setup adds a status line that runs `~/.local/bin/beacons status --line` (the ins
 | `◔ beacons direct` | the profile is not routed |
 | `◕ beacons proxy down` | the upstream proxy does not answer, and beacons waits for it |
 | `◑ beacons proxy down → direct` | the upstream proxy does not answer, and beacons goes direct |
+| `… · needs sign-in: <account>` | added to any routed line: Anthropic rejected that account's sign-in. `beacons status` gives the command that signs it in again |
 
 The status line's `rate_limits` follow the account that served the session's last response, which is the account the token names.
 

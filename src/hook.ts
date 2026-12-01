@@ -13,6 +13,8 @@
 //      version a rollback or a failed upgrade held, start `beacons upgrade`
 //      from the plugin copy, detached, and say nothing about it.
 //   3. report a failed upgrade from last-upgrade.json, once.
+//   4. when the daemon answers, name each enabled account whose sign-in
+//      upstream rejected, with the command that signs it in again (1 s).
 //
 // The hook runs inside hooks.json's 5 s timeout, so the whole of it stays
 // under 4 s even when the daemon accepts the connection and never answers:
@@ -27,6 +29,7 @@ import type { Paths } from "./paths.ts"
 import { pluginVersion, readReleaseState } from "./release.ts"
 import { ensureStarted, LABEL } from "./service.ts"
 import type { Run } from "./service.ts"
+import { fetchStatus, loginCommand } from "./status.ts"
 import { lockHeld } from "./upgrade.ts"
 
 export type HookDeps = {
@@ -39,6 +42,8 @@ export type HookDeps = {
   sleep(ms: number): Promise<void>
   /** True while an upgrade holds upgrade.lock. */
   lockHeld(): boolean
+  /** The enabled accounts whose sign-in upstream rejected, by the daemon's status. */
+  needsSignIn(): Promise<string[]>
 }
 
 export const NOT_ANSWERING = "beacons is not answering; run `! beacons off` to go direct"
@@ -196,9 +201,10 @@ export async function sessionStartHook(o: { pluginRoot: string; profile: string;
   if (!Object.hasOwn(profiles, path.resolve(o.profile))) return {}
 
   const say: string[] = []
-  if (!(await answers(deps, HEALTH_MS))) {
+  let up = await answers(deps, HEALTH_MS)
+  if (!up) {
     if (locked(deps)) {
-      await waitForHealth(deps, Math.min(Date.now() + WAIT_MS, deadline))
+      up = await waitForHealth(deps, Math.min(Date.now() + WAIT_MS, deadline))
       say.push(RESTARTING)
     } else {
       // A start that fails (or hangs) leaves nothing to wait for.
@@ -210,9 +216,13 @@ export async function sessionStartHook(o: { pluginRoot: string; profile: string;
         deadline - Date.now(),
         false,
       )
-      const back = started && (await waitForHealth(deps, Math.min(Date.now() + WAIT_MS, deadline)))
-      if (!back) say.push(NOT_ANSWERING)
+      up = started && (await waitForHealth(deps, Math.min(Date.now() + WAIT_MS, deadline)))
+      if (!up) say.push(NOT_ANSWERING)
     }
+  }
+  if (up) {
+    const names = await within(() => deps.needsSignIn(), Math.min(HEALTH_MS, deadline - Date.now()), [])
+    for (const name of names) say.push(`beacons account "${name}" needs a fresh sign-in; run \`${loginCommand(name)}\` in a terminal`)
   }
   upgradeIfNewer(o)
   const failed = failedUpgrade(p)
@@ -243,5 +253,6 @@ export function hookDeps(p: Paths, o: { port: number; run: Run; platform?: NodeJ
     spawnUpgrade,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     lockHeld: () => lockHeld(p),
+    needsSignIn: async () => (await fetchStatus(o.port, HEALTH_MS)).accounts.filter((a) => a.needsLogin === true && !a.disabled).map((a) => a.name),
   }
 }

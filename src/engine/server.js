@@ -874,7 +874,8 @@ export async function forwardRequest(req, res, body, accountManager, upstream, r
         res.end(JSON.stringify({
           type: 'error',
           // ak-gateway: 401 or 403 — a 401 lands here too since the 401 failover.
-          error: { type: 'proxy_error', message: `Upstream refused the credential for account ${names} (401/403). Check the account, then re-add it with: teamclaude login` },
+          // beacons: the remedy is beacons' own login (upstream: `teamclaude login`).
+          error: { type: 'proxy_error', message: `Upstream refused the credential for account ${names} (401/403). Sign in to it again with: beacons login --name <account>` },
         }));
       }
       return;

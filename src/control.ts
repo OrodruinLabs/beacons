@@ -88,6 +88,8 @@ async function route(req: IncomingMessage, res: ServerResponse, path: string, d:
         use5h: num(a.quota.unified5h),
         use7d: num(a.quota.unified7d),
         disabled: a.disabled,
+        // The engine's `error`: upstream rejected the sign-in, and only a new one brings it back.
+        needsLogin: a.status === "error",
       })),
       sessions: d.sessions.list(),
       inFlight: d.inFlight(),
@@ -154,11 +156,12 @@ async function route(req: IncomingMessage, res: ServerResponse, path: string, d:
         if (!entry) throw err
       }
     }
+    const signIn = d.engine.status().accounts.filter((a) => a.status === "error" && !a.disabled).map((a) => a.name)
     const line = statusLine(
       entry
-        ? { daemon: "up", routed: true, mode: entry.mode, first: entry.first, account: entry.account, chain: d.chain() }
+        ? { daemon: "up", routed: true, mode: entry.mode, first: entry.first, account: entry.account, chain: d.chain(), signIn }
         : r
-          ? { daemon: "up", routed: true, mode: r.mode, first: r.account, account: null, chain: d.chain() }
+          ? { daemon: "up", routed: true, mode: r.mode, first: r.account, account: null, chain: d.chain(), signIn }
           : { daemon: "up", routed: false },
     )
     if (q.get("format") === "line") return send(res, 200, line)

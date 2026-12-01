@@ -450,6 +450,35 @@ test("cli: status prints the accounts, open sessions, chain and version from the
   }
 })
 
+test("cli: status marks an account that needs a fresh sign-in with the command that fixes it", async () => {
+  const s = scratch()
+  const d = await daemon((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      version: "0.4.2", port: 0, upstream: "https://api.anthropic.com", chain: null, current: "personal",
+      accounts: [
+        { name: "software", priority: 0, use5h: null, use7d: 0.12, disabled: false, needsLogin: true },
+        { name: "personal", priority: 1, use5h: 0.3, use7d: 0.4, disabled: false, needsLogin: false },
+        { name: "me@x.com (Acme)", priority: 2, use5h: null, use7d: null, disabled: false, needsLogin: true },
+      ],
+      sessions: [],
+      inFlight: 0,
+    }))
+  })
+  try {
+    gateway(s, d.port)
+    const r = await cli(["status"], s.env)
+    assert.equal(r.code, 0, r.err)
+    const row = (name: string) => r.out.split("\n").find((l) => l.includes(` ${name} `)) ?? ""
+    assert.match(row("software"), /needs sign-in: run `beacons login --name software`/)
+    assert.match(row("me@x.com (Acme)"), /needs sign-in: run `beacons login --name 'me@x\.com \(Acme\)'`/)
+    assert.doesNotMatch(row("personal"), /sign-in/)
+    assert.match(row("personal"), /serving/)
+  } finally {
+    await d.close()
+  }
+})
+
 test("cli: status with the daemon down says so and lists the routed profiles", async () => {
   const s = scratch()
   const port = await closedPort()

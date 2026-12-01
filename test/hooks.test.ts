@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url"
 import { writeRoutes } from "../src/config.ts"
 import { beaconsPaths } from "../src/paths.ts"
 import type { Paths } from "../src/paths.ts"
-import { sessionStartHook, spawnUpgrade } from "../src/hook.ts"
+import { hookDeps, sessionStartHook, spawnUpgrade } from "../src/hook.ts"
 import { daemonHealth } from "../src/loopback.ts"
 import type { HookDeps } from "../src/hook.ts"
 
@@ -70,8 +70,8 @@ function releaseState(p: Paths, s: { current: string | null; previous?: string |
  * Recording fakes. `health` answers from `answers` in turn (the last one
  * repeats); "hang" never settles. `sleep` is instant unless `realSleep`.
  */
-function fakes(o: { answers?: ("up" | "down" | "hang" | "throw")[]; afterStart?: ("up" | "down" | "hang")[]; lock?: boolean; startFails?: boolean; realSleep?: boolean; version?: string } = {}) {
-  const calls = { health: 0, started: 0, spawned: [] as string[], sleeps: [] as number[] }
+function fakes(o: { answers?: ("up" | "down" | "hang" | "throw")[]; afterStart?: ("up" | "down" | "hang")[]; lock?: boolean; startFails?: boolean; realSleep?: boolean; version?: string; signIn?: string[] | "hang" } = {}) {
+  const calls = { health: 0, started: 0, spawned: [] as string[], sleeps: [] as number[], signIn: 0 }
   let queue = [...(o.answers ?? ["up"])]
   const deps: HookDeps = {
     health() {
@@ -94,6 +94,10 @@ function fakes(o: { answers?: ("up" | "down" | "hang" | "throw")[]; afterStart?:
       if (o.realSleep) await sleep(ms)
     },
     lockHeld: () => o.lock ?? false,
+    needsSignIn() {
+      calls.signIn++
+      return o.signIn === "hang" ? new Promise(() => {}) : Promise.resolve(o.signIn ?? [])
+    },
   }
   return { deps, calls }
 }
@@ -107,7 +111,7 @@ test("hook: an unrouted profile says nothing and asks nothing", async () => {
   const { deps, calls } = fakes({ answers: ["down"] })
   const r = await sessionStartHook({ pluginRoot: plugin("0.2.0"), profile: path.join(s.dir, "unrouted"), p: s.p, deps })
   assert.deepEqual(r, {})
-  assert.deepEqual(calls, { health: 0, started: 0, spawned: [], sleeps: [] })
+  assert.deepEqual(calls, { health: 0, started: 0, spawned: [], sleeps: [], signIn: 0 })
   // No routes.json at all: the same.
   const bare = scratch()
   assert.deepEqual(await sessionStartHook({ pluginRoot: plugin("0.2.0"), profile: path.join(bare.dir, "p"), p: bare.p, deps }), {})
@@ -258,6 +262,60 @@ test("hook: several things to say come one per line", async () => {
   const { deps } = fakes({ answers: ["down"], lock: true })
   const r = await sessionStartHook({ pluginRoot: plugin("0.1.0"), profile, p: s.p, deps })
   assert.equal(r.systemMessage, `${RESTARTING}\nbeacons could not upgrade to 0.1.0: the new build did not stay up`)
+})
+
+test("hook: each account that needs a fresh sign-in is named with the command that fixes it", async () => {
+  const s = scratch()
+  const profile = routed(s)
+  releaseState(s.p, { current: "0.1.0" })
+  const { deps } = fakes({ signIn: ["software", "me@x.com (Acme)"] })
+  const r = await sessionStartHook({ pluginRoot: plugin("0.1.0"), profile, p: s.p, deps })
+  assert.equal(
+    r.systemMessage,
+    "beacons account \"software\" needs a fresh sign-in; run `beacons login --name software` in a terminal\n" +
+      "beacons account \"me@x.com (Acme)\" needs a fresh sign-in; run `beacons login --name 'me@x.com (Acme)'` in a terminal",
+  )
+})
+
+test("hook: sign-ins are asked of a daemon that answers, and a hung answer does not hold the start", async () => {
+  const s = scratch()
+  const profile = routed(s)
+  releaseState(s.p, { current: "0.1.0" })
+  // Down: nothing to ask.
+  const down = fakes({ answers: ["down"], startFails: true, signIn: ["software"] })
+  assert.deepEqual(await sessionStartHook({ pluginRoot: plugin("0.1.0"), profile, p: s.p, deps: down.deps }), { systemMessage: NOT_ANSWERING })
+  assert.equal(down.calls.signIn, 0)
+  // Started and back: asked.
+  const back = fakes({ answers: ["down"], afterStart: ["up"], signIn: ["software"] })
+  assert.match((await sessionStartHook({ pluginRoot: plugin("0.1.0"), profile, p: s.p, deps: back.deps })).systemMessage ?? "", /"software" needs a fresh sign-in/)
+  // Hung: nothing said, inside the time limit.
+  const hung = fakes({ signIn: "hang" })
+  const t0 = Date.now()
+  assert.deepEqual(await sessionStartHook({ pluginRoot: plugin("0.1.0"), profile, p: s.p, deps: hung.deps }), {})
+  assert.ok(Date.now() - t0 < 4000, `took ${Date.now() - t0} ms`)
+})
+
+test("hook: the daemon's status names the enabled accounts that need a fresh sign-in", async () => {
+  let accounts: unknown[] = []
+  const d = http.createServer((req, res) => {
+    res.writeHead(req.url === "/beacons/v1/status" ? 200 : 404, { "content-type": "application/json" })
+    res.end(JSON.stringify({ version: "0.1.0", port: 0, upstream: "https://api.anthropic.com", chain: null, current: null, accounts, sessions: [], inFlight: 0 }))
+  })
+  await new Promise<void>((r) => d.listen(0, "127.0.0.1", r))
+  try {
+    const deps = hookDeps(scratch().p, { port: (d.address() as net.AddressInfo).port, run: async () => ({ code: 0, stdout: "", stderr: "" }) })
+    accounts = [
+      { name: "software", priority: 0, use5h: null, use7d: null, disabled: false, needsLogin: true },
+      { name: "personal", priority: 1, use5h: null, use7d: null, disabled: false, needsLogin: false },
+      { name: "old", priority: 2, use5h: null, use7d: null, disabled: true, needsLogin: true },
+    ]
+    assert.deepEqual(await deps.needsSignIn(), ["software"])
+    // A daemon from before needsLogin says nothing of it.
+    accounts = [{ name: "software", priority: 0, use5h: null, use7d: null, disabled: false }]
+    assert.deepEqual(await deps.needsSignIn(), [])
+  } finally {
+    await new Promise<void>((r) => d.close(() => r()))
+  }
 })
 
 test("hook: daemonHealth times out on a daemon that never answers", async () => {
