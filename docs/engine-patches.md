@@ -7,6 +7,7 @@ beacons' changes to the vendored teamclaude engine (`src/engine/`, `test/engine/
 - `cc5747a`: the large-body patcher test no longer asserts a timing.
 - `8645a92`: the request-body scanners (`account-uuid-rewrite.js`, `model.js`) jump to each string's closing quote and read only the keys they route on.
 - `9a4b9ce`: the vendored `dns-transient` test is kept; it loads no module the vendoring dropped.
+- `5f1795e`: a dead sign-in's log lines (`loginRemedy` in `account-manager.js`) and the refused-credential 502 in `server.js` name `beacons login --name <account>`, not `teamclaude login`. Marked `beacons:` in place.
 
 **teamclaude [#532](https://github.com/KarpelesLab/teamclaude/pull/532) (v1.1.25), a message-thread continue stays on its conversation: not taken.** It repairs upstream's per-conversation pinning (#438, v1.1.21), which keyed a continue on its delta and sent it to an account without its thread. Neither routing mode here keys on the delta: by default every request follows the one current account, and with `distributeSessions` the engine pins by the `x-claude-code-session-id` that a create and its continues share. So that bug does not occur here, and the patch cannot apply without #438 and the Codex provider code.
 
