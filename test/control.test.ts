@@ -9,7 +9,14 @@ import type { ControlDeps } from "../src/control.ts"
 import { SessionMap } from "../src/sessions.ts"
 import type { Engine } from "../src/engine-glue.ts"
 
-type Opts = { chain?: ControlDeps["chain"] extends () => infer R ? R : never; reload?: ControlDeps["reload"]; leave?: ControlDeps["leave"]; accounts?: ReturnType<typeof row>[] }
+type Opts = {
+  chain?: ControlDeps["chain"] extends () => infer R ? R : never
+  reload?: ControlDeps["reload"]
+  leave?: ControlDeps["leave"]
+  accounts?: ReturnType<typeof row>[]
+  /** What the engine says a route's next request goes to; the route's own account when a test gives none. */
+  wouldServe?: Engine["wouldServe"]
+}
 
 /** One account as the engine's status gives it. */
 const row = (name: string, priority: number, o: { disabled?: boolean; status?: string; quota?: Record<string, unknown> } = {}) => ({
@@ -26,6 +33,7 @@ async function start(o: Opts = {}) {
       sessions: { known: 0, active: 0, perAccount: {}, distribute: false },
       accounts: o.accounts ?? [row("a", 1, { quota: { unified5h: 0.25, unified7d: 0.5 } }), row("b", 2, { disabled: true })],
     }),
+    wouldServe: o.wouldServe ?? ((pin) => pin.account),
   } as unknown as Engine
   const deps: ControlDeps = {
     version: "9.9.9",
@@ -33,7 +41,7 @@ async function start(o: Opts = {}) {
     sessions,
     port: () => 4774,
     upstreamUrl: "https://api.anthropic.com",
-    routeFor: (p) => (p === "/p/personal" ? { mode: "pin", account: "personal" } : null),
+    routeFor: (p) => (p === "/p/personal" ? { mode: "pin", account: "personal" } : p === "/p/pooled" ? { mode: "pool", account: "software" } : null),
     chain: () => o.chain,
     inFlight: () => 3,
     reload: o.reload ?? (async () => ({ added: 1, removed: 0 })),
@@ -56,7 +64,7 @@ test("control: status reports accounts without credentials", async () => {
   const r = await fetch(s.base + "/beacons/v1/status")
   const j = (await r.json()) as Record<string, any>
   assert.equal(j.sessions.length, 1)
-  assert.deepEqual(j.accounts[0], { name: "a", priority: 1, use5h: 0.25, use7d: 0.5, disabled: false, needsLogin: false })
+  assert.deepEqual(j.accounts[0], { name: "a", priority: 1, use5h: 0.25, use7d: 0.5, disabled: false, needsLogin: false, sessions: 1 })
   assert.equal(j.accounts[1].disabled, true)
   assert.equal(j.accounts[1].use5h, null)
   assert.doesNotMatch(JSON.stringify(j), /token/i)
@@ -73,16 +81,23 @@ test("control: status marks an account the engine took out for a rejected sign-i
   }
 })
 
-test("control: every routed line names the enabled accounts that need a fresh sign-in", async () => {
+test("control: a pooled line names every enabled account that needs a fresh sign-in, a pinned line only its own", async () => {
   const s = await start({
     accounts: [row("software", 0, { status: "error" }), row("personal", 1), row("old", 2, { status: "error", disabled: true }), row("work", 3, { status: "error" })],
+    wouldServe: (pin) => (pin.mode === "pin" ? pin.account : "personal"),
   })
   try {
     const line = async (q: string) => (await fetch(s.base + "/beacons/v1/sessions/" + q + "&format=line")).text()
-    // A pool session the dead first choice failed over, and a profile not served yet: both say it.
+    // A pool can fall to any account: a session the dead first choice failed over, and one not served yet, both say it.
     s.sessions.record("sess-1", { account: "personal", mode: "pool", first: "software" })
-    assert.equal(await line("sess-1?profile=/p/personal"), "◑ beacons personal · needs sign-in: software, work")
-    assert.equal(await line("new?profile=/p/personal"), "◔ beacons personal · needs sign-in: software, work")
+    assert.equal(await line("sess-1?profile=/p/pooled"), "◑ beacons personal · needs sign-in: software, work")
+    assert.equal(await line("new?profile=/p/pooled"), "◑ beacons personal · needs sign-in: software, work")
+    // A pin uses one account: another account's sign-in is not its news, its own is.
+    assert.equal(await line("new?profile=/p/personal"), "◔ beacons personal")
+    s.sessions.record("sess-2", { account: "personal", mode: "pin", first: "personal" })
+    assert.equal(await line("sess-2?profile=/p/personal"), "◔ beacons personal")
+    s.sessions.record("sess-3", { account: "work", mode: "pin", first: "work" })
+    assert.equal(await line("sess-3?x=1"), "◔ beacons work · needs sign-in: work")
     // A profile beacons does not route is none of its business.
     assert.equal(await line("new?profile=/elsewhere"), "◔ beacons direct")
   } finally {
@@ -96,6 +111,52 @@ test("control: sessions/<id> for an unseen session answers from the profile's ro
   assert.equal(r.status, 200)
   assert.deepEqual(await r.json(), { session: null, line: "◔ beacons personal" })
   await s.close()
+})
+
+test("control: status counts, for each account, the open sessions it last served", async () => {
+  const s = await start({ accounts: [row("software", 0, { status: "error" }), row("personal", 1), row("work", 2)] })
+  try {
+    // Two sessions the dead first choice failed over, and one pinned: none of them is on software.
+    s.sessions.record("s1", { account: "personal", mode: "pool", first: "software" })
+    s.sessions.record("s2", { account: "personal", mode: "pool", first: "software" })
+    s.sessions.record("s3", { account: "work", mode: "pin", first: "work" })
+    const j = (await (await fetch(s.base + "/beacons/v1/status")).json()) as Record<string, any>
+    assert.deepEqual(j.accounts.map((a: any) => [a.name, a.sessions]), [["software", 0], ["personal", 2], ["work", 1]])
+    // The engine's own cursor is no account a session is on: status names none.
+    assert.equal("current" in j, false)
+  } finally {
+    await s.close()
+  }
+})
+
+test("control: an unseen pool session names the account that would serve it now, not a first choice that cannot", async () => {
+  const asked: unknown[] = []
+  const s = await start({
+    wouldServe: (pin) => {
+      asked.push(pin)
+      return "personal"
+    },
+  })
+  try {
+    const r = await fetch(s.base + "/beacons/v1/sessions/new?profile=/p/pooled")
+    assert.deepEqual(await r.json(), { session: null, line: "◑ beacons personal" })
+    assert.deepEqual(asked, [{ account: "software", mode: "pool" }])
+    // A session the map holds says what served it: the engine is not asked.
+    s.sessions.record("sess-1", { account: "software", mode: "pool", first: "software" })
+    assert.equal(await (await fetch(s.base + "/beacons/v1/sessions/sess-1?profile=/p/pooled&format=line")).text(), "◔ beacons software")
+    assert.equal(asked.length, 1)
+  } finally {
+    await s.close()
+  }
+})
+
+test("control: an unseen session nothing can serve right now names its first choice", async () => {
+  const s = await start({ wouldServe: () => null })
+  try {
+    assert.equal(await (await fetch(s.base + "/beacons/v1/sessions/new?profile=/p/pooled&format=line")).text(), "◔ beacons software")
+  } finally {
+    await s.close()
+  }
 })
 
 test("control: a profile path spelled with // or /./ or .. finds its route", async () => {

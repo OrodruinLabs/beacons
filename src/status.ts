@@ -18,8 +18,19 @@ import { shellWord } from "./routes.ts"
 import type { SessionEntry } from "./sessions.ts"
 import { statusLine, type LineInput } from "./status-line.ts"
 
-/** `needsLogin`: upstream rejected the account's sign-in (an older daemon leaves it out). */
-export type AccountStatus = { name: string; priority: number | null; use5h: number | null; use7d: number | null; disabled: boolean; needsLogin?: boolean }
+/**
+ * `needsLogin`: upstream rejected the account's sign-in. `sessions`: the open sessions whose last reply it
+ * served. An older daemon leaves either out.
+ */
+export type AccountStatus = {
+  name: string
+  priority: number | null
+  use5h: number | null
+  use7d: number | null
+  disabled: boolean
+  needsLogin?: boolean
+  sessions?: number
+}
 
 /** The command that signs `name` in again, as it can be pasted into a shell. */
 export const loginCommand = (name: string): string => `beacons login --name ${shellWord(name)}`
@@ -30,7 +41,6 @@ export type DaemonStatus = {
   port: number
   upstream: string
   chain: LineInput["chain"] | null
-  current: string | null
   accounts: AccountStatus[]
   sessions: SessionEntry[]
   inFlight: number
@@ -85,7 +95,8 @@ export function renderStatus(s: DaemonStatus, port: number, profiles: string[]):
     .map((a, i) => ({ a, i }))
     .sort((x, y) => (x.a.priority ?? Infinity) - (y.a.priority ?? Infinity) || x.i - y.i)
     .map(({ a }) => {
-      const notes = [a.disabled ? "disabled" : "", a.name === s.current ? "serving" : "", a.needsLogin ? `needs sign-in: run \`${loginCommand(a.name)}\`` : ""]
+      const open = typeof a.sessions === "number" && a.sessions > 0 ? `${a.sessions} ${a.sessions === 1 ? "session" : "sessions"}` : ""
+      const notes = [a.disabled ? "disabled" : "", open, a.needsLogin ? `needs sign-in: run \`${loginCommand(a.name)}\`` : ""]
       return [String(a.priority ?? "-"), a.name, `5h ${pct(a.use5h)}`, `7d ${pct(a.use7d)}`, notes.filter(Boolean).join(", ")]
     })
   if (accounts.length === 0) lines.push("no account is signed in: run `beacons login`")

@@ -289,6 +289,44 @@ test("glue: a soft pin to a removed or disabled account is served by the pool", 
   }
 })
 
+test("glue: wouldServe names the account a route's next request goes to, and moves nothing", async () => {
+  const dir = scratch()
+  const file = accountsFile(dir, [{ ...A(), priority: 0 }, { ...B(), priority: 1 }, { ...C(), priority: 2, disabled: true }])
+  const reset = String(Math.floor(FAR / 1000))
+  // a's weekly use comes back at the switch threshold; b's reply says nothing of quota.
+  const up = await fakeUpstream((_n, s, res) =>
+    ok(res, s.auth === "Bearer tok-a" ? { "anthropic-ratelimit-unified-7d-utilization": "0.99", "anthropic-ratelimit-unified-7d-reset": reset } : {}),
+  )
+  const e = await boot(file)
+  try {
+    // Everything can serve: a pool starts on its first choice, whichever that is.
+    assert.equal(e.wouldServe({ account: "a", mode: "pool" }), "a")
+    assert.equal(e.wouldServe({ account: "b", mode: "pool" }), "b")
+    // A first choice that is disabled, or that nobody has: the pool's own pick.
+    assert.equal(e.wouldServe({ account: "c", mode: "pool" }), "a")
+    assert.equal(e.wouldServe({ account: "nobody@x.com", mode: "pool" }), "a")
+
+    await through(e, { upstream: up.url, pin: { account: "a", mode: "pool" } })
+    const cursor = e.status().currentAccount
+    // a is spent now: its pool goes to b, and a pin stays on a, since a pin never fails over.
+    assert.equal(e.wouldServe({ account: "a", mode: "pool" }), "b")
+    assert.equal(e.wouldServe({ account: "a", mode: "pin" }), "a")
+    assert.equal(e.status().currentAccount, cursor, "asking moves no cursor")
+    // The request it foretold goes to b.
+    const r = await through(e, { upstream: up.url, pin: { account: "a", mode: "pool" } })
+    assert.equal(r.result.account, "b")
+
+    // Nothing left that can serve: no account to name.
+    rewrite(file, [{ ...A(), priority: 0 }, { ...B(), priority: 1, disabled: true }, { ...C(), priority: 2, disabled: true }])
+    await e.reload()
+    assert.equal(e.wouldServe({ account: "a", mode: "pool" }), null)
+    assert.equal(e.wouldServe({ account: "b", mode: "pin" }), null, "a pin to an account that is out names none")
+  } finally {
+    await e.stop()
+    await up.close()
+  }
+})
+
 test("glue: the overage headers are the overage family and upgrade-paths, in any case, and not the quota headers", () => {
   assert.equal(isOverageHeader("anthropic-ratelimit-unified-overage-status"), true)
   assert.equal(isOverageHeader("Anthropic-Ratelimit-Unified-Upgrade-Paths"), true)

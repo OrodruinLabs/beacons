@@ -31,6 +31,8 @@ export class AccountManager {
   isAvailable(account: ManagedAccount, model?: string | null, advisorModel?: string | null): boolean
   /** Inside a rate-limit pause — which selection does not model. */
   isPaused(index: number, now?: number): boolean
+  /** The index getActiveAccount would return for `model` now, moving no cursor and probing nothing; null when none can serve. */
+  previewRouteIndex(model: string | null): number | null
   /** The account a one-hop failover would take, moving no cursor. */
   pickAlternate(exclude: Set<number>, model?: string | null, advisorModel?: string | null): ManagedAccount | null
 }

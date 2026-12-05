@@ -73,6 +73,12 @@ export type Engine = {
     /** This request's upstream base; the engine appends `url` to it as a string. */
     upstream: string
   }): Promise<ServeResult>
+  /**
+   * The account the next request on this route would go to, by the engine's own
+   * selection and its quota as known now; null when none can serve it. Moves no
+   * cursor and sends nothing. For a session nothing has been served to yet.
+   */
+  wouldServe(pin: { account: string | null; mode: "pool" | "pin" }): string | null
   /** Ask Anthropic's usage API for every enabled OAuth account's buckets now. */
   probe(): Promise<ProbeStatus>
   /** Write quota state now (an interval does it every minute anyway). */
@@ -341,6 +347,16 @@ export async function bootEngine(o: {
     },
     reload,
     serve,
+    wouldServe: (pin) => {
+      const i = pinIndex(pin.account)
+      const pinned = i == null ? null : am.accounts[i]
+      // A hard pin is its one account while that account is live (serve refuses it otherwise), whatever its quota.
+      if (pin.mode === "pin") return pinned && !pinned.disabled ? pinned.name : null
+      // A soft pin is its first choice while that can serve, then the engine's walk, as forwardRequest takes them.
+      if (pinned && am.isAvailable(pinned)) return pinned.name
+      const next = am.previewRouteIndex(null)
+      return next == null ? null : am.accounts[next].name
+    },
     probe: async () => {
       await prober.probeAll()
       await persist()

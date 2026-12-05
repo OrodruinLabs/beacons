@@ -76,12 +76,16 @@ async function route(req: IncomingMessage, res: ServerResponse, path: string, d:
     if (method !== "GET") return wrong("GET")
     const st = d.engine.status()
     const num = (v: unknown) => (typeof v === "number" ? v : null)
+    const sessions = d.sessions.list()
+    // Which account is in use is what the sessions say. The engine's cursor (`currentAccount`) is not it: a
+    // routed request is served by its route's account without moving the cursor, which starts on the first row.
+    const open = new Map<string, number>()
+    for (const s of sessions) open.set(s.account, (open.get(s.account) ?? 0) + 1)
     return send(res, 200, {
       version: d.version,
       port: d.port(),
       upstream: d.upstreamUrl,
       chain: d.chain() ?? null,
-      current: st.currentAccount ?? null,
       accounts: st.accounts.map((a) => ({
         name: a.name,
         priority: a.priority,
@@ -90,8 +94,10 @@ async function route(req: IncomingMessage, res: ServerResponse, path: string, d:
         disabled: a.disabled,
         // The engine's `error`: upstream rejected the sign-in, and only a new one brings it back.
         needsLogin: a.status === "error",
+        // The open sessions whose last reply this account served.
+        sessions: open.get(a.name) ?? 0,
       })),
-      sessions: d.sessions.list(),
+      sessions,
       inFlight: d.inFlight(),
     })
   }
@@ -156,12 +162,17 @@ async function route(req: IncomingMessage, res: ServerResponse, path: string, d:
         if (!entry) throw err
       }
     }
-    const signIn = d.engine.status().accounts.filter((a) => a.status === "error" && !a.disabled).map((a) => a.name)
+    const dead = d.engine.status().accounts.filter((a) => a.status === "error" && !a.disabled).map((a) => a.name)
+    // A pool can fall to any account, so its line names every one that needs a sign-in. A pin uses one: only its own.
+    const via = entry ? { mode: entry.mode, account: entry.first } : r
+    const signIn = via?.mode === "pin" ? dead.filter((name) => name === via.account) : dead
     const line = statusLine(
       entry
         ? { daemon: "up", routed: true, mode: entry.mode, first: entry.first, account: entry.account, chain: d.chain(), signIn }
         : r
-          ? { daemon: "up", routed: true, mode: r.mode, first: r.account, account: null, chain: d.chain(), signIn }
+          ? // Not served yet (a new session, or one from before a restart): the account its next request goes to,
+            // which is not its first choice when that one is spent or signed out. None can serve: the first choice.
+            { daemon: "up", routed: true, mode: r.mode, first: r.account, account: d.engine.wouldServe(r), chain: d.chain(), signIn }
           : { daemon: "up", routed: false },
     )
     if (q.get("format") === "line") return send(res, 200, line)

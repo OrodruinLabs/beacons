@@ -455,11 +455,13 @@ test("cli: status marks an account that needs a fresh sign-in with the command t
   const d = await daemon((req, res) => {
     res.writeHead(200, { "content-type": "application/json" })
     res.end(JSON.stringify({
-      version: "0.4.2", port: 0, upstream: "https://api.anthropic.com", chain: null, current: "personal",
+      // `current` is what a daemon before 0.1.3 sent: its engine's cursor, here on the dead account.
+      version: "0.4.2", port: 0, upstream: "https://api.anthropic.com", chain: null, current: "software",
       accounts: [
-        { name: "software", priority: 0, use5h: null, use7d: 0.12, disabled: false, needsLogin: true },
-        { name: "personal", priority: 1, use5h: 0.3, use7d: 0.4, disabled: false, needsLogin: false },
-        { name: "me@x.com (Acme)", priority: 2, use5h: null, use7d: null, disabled: false, needsLogin: true },
+        { name: "software", priority: 0, use5h: null, use7d: 0.12, disabled: false, needsLogin: true, sessions: 0 },
+        { name: "personal", priority: 1, use5h: 0.3, use7d: 0.4, disabled: false, needsLogin: false, sessions: 2 },
+        { name: "work", priority: 2, use5h: null, use7d: null, disabled: false, needsLogin: false, sessions: 1 },
+        { name: "me@x.com (Acme)", priority: 3, use5h: null, use7d: null, disabled: false, needsLogin: true },
       ],
       sessions: [],
       inFlight: 0,
@@ -473,7 +475,11 @@ test("cli: status marks an account that needs a fresh sign-in with the command t
     assert.match(row("software"), /needs sign-in: run `beacons login --name software`/)
     assert.match(row("me@x.com (Acme)"), /needs sign-in: run `beacons login --name 'me@x\.com \(Acme\)'`/)
     assert.doesNotMatch(row("personal"), /sign-in/)
-    assert.match(row("personal"), /serving/)
+    // Each row says how many open sessions are on it, and none is "serving" by the engine's cursor.
+    assert.match(row("personal"), /\b2 sessions$/)
+    assert.match(row("work"), /\b1 session$/)
+    assert.doesNotMatch(row("software"), /session|serving/)
+    assert.doesNotMatch(r.out, /serving/)
   } finally {
     await d.close()
   }

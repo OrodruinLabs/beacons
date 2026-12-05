@@ -8,7 +8,7 @@ export type LineInput = {
   first?: string | null
   account?: string | null
   chain?: { on: boolean; state: "up" | "down" | "unknown"; fallback: "wait" | "direct" }
-  /** Enabled accounts whose sign-in upstream rejected: named after any routed state. */
+  /** Enabled accounts this route can use whose sign-in upstream rejected: named after any routed state. */
   signIn?: string[]
 }
 
